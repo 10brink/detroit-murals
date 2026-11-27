@@ -7,11 +7,12 @@ import {
 	parseMapUrlParams
 } from '../src/lib/url-state.js';
 
-test('parseMapUrlParams extracts valid mural ID, known tag, and search query', () => {
-	const params = new URLSearchParams('mural=42&tag=portrait&q=floral+bird');
+test('parseMapUrlParams extracts valid mural ID, known tag, neighborhood, and search query', () => {
+	const params = new URLSearchParams('mural=42&tag=portrait&neighborhood=Eastern+Market&q=floral+bird');
 	assert.deepEqual(parseMapUrlParams(params), {
 		muralId: 42,
 		tag: 'portrait',
+		neighborhood: 'Eastern Market',
 		q: 'floral bird'
 	});
 });
@@ -21,6 +22,7 @@ test('parseMapUrlParams rejects invalid mural IDs, unknown tags, and 1-char quer
 	assert.deepEqual(parseMapUrlParams(params), {
 		muralId: null,
 		tag: '',
+		neighborhood: '',
 		q: ''
 	});
 
@@ -32,13 +34,15 @@ test('buildMapUrl sets and clears map params while preserving unrelated params',
 	const url = buildMapUrl('https://detroitmurals.org/?utm_source=ig&mural=10', {
 		muralId: 99,
 		tag: 'floral',
+		neighborhood: 'Eastern Market',
 		q: 'roses'
 	});
-	assert.equal(url, '/?utm_source=ig&mural=99&tag=floral&q=roses');
+	assert.equal(url, '/?utm_source=ig&mural=99&tag=floral&neighborhood=Eastern+Market&q=roses');
 
-	const cleared = buildMapUrl('https://detroitmurals.org/?mural=99&tag=floral&q=roses', {
+	const cleared = buildMapUrl('https://detroitmurals.org/?mural=99&tag=floral&neighborhood=Eastern+Market&q=roses', {
 		muralId: null,
 		tag: '',
+		neighborhood: '',
 		q: ''
 	});
 	assert.equal(cleared, '/');

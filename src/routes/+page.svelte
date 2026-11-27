@@ -6,6 +6,7 @@
 	import mapboxgl from 'mapbox-gl';
 	import 'mapbox-gl/dist/mapbox-gl.css';
 	import { nextFlagCount } from '$lib/flagging.js';
+	import { reverseGeocode } from '$lib/geocoding.js';
 	import { createMuralMarkerManager } from '$lib/map-markers.js';
 	import { buildMapUrl, buildShareMetadata } from '$lib/url-state.js';
 	import AdminLoginModal from '$lib/AdminLoginModal.svelte';
@@ -22,9 +23,13 @@
 	let missingOnly = $state(false);
 	let urlSyncReady = $state(false);
 
-	// Visual search & auto-tag filter state (hydrated from URL query params in onMount)
+	// Visual search, style tag, and neighborhood filter state (hydrated from URL query params in onMount)
 	let availableTags = $state([]);
 	let selectedTag = $state('');
+	let areas = $state([]);
+	let selectedArea = $state('');
+	let showBoundaries = $state(false);
+	let boundariesLoaded = false;
 	let searchInput = $state('');
 	let activeSearchQuery = $state('');
 	let searching = $state(false);
@@ -58,8 +63,13 @@
 	let submitting = $state(false);
 	let submitError = $state('');
 	let submitAddress = $state('');
+	let submitNeighborhood = $state('');
 	let submitArtist = $state('');
 	let locationFromExif = $state(false);
+	let geocodingLoading = $state(false);
+	let addressEditedByUser = false;
+	let neighborhoodEditedByUser = false;
+	let geocodeAbortController = null;
 	let screening = $state(null);
 	let screeningLoading = $state(false);
 	let uploadError = $state('');
@@ -79,12 +89,13 @@
 	const DETROIT_CENTER = [-83.09, 42.35];
 	const DEFAULT_ZOOM = 12;
 
-	// Keep browser URL synced with active mural, style tag, and visual search query
+	// Keep browser URL synced with active mural, style tag, neighborhood, and visual search query
 	$effect(() => {
 		if (!urlSyncReady || typeof window === 'undefined') return;
 		const nextUrl = buildMapUrl(window.location.href, {
 			muralId: lightbox?.id ?? null,
 			tag: selectedTag,
+			neighborhood: selectedArea,
 			q: activeSearchQuery
 		});
 		const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
@@ -106,6 +117,9 @@
 		}
 		if (data?.initialTag) {
 			selectedTag = data.initialTag;
+		}
+		if (data?.initialNeighborhood) {
+			selectedArea = data.initialNeighborhood;
 		}
 		if (data?.initialQuery) {
 			searchInput = data.initialQuery;
@@ -153,9 +167,12 @@
 			markerManager.setupSource();
 			if (data?.initialQuery) {
 				runVisualSearch();
+			} else if (data?.initialNeighborhood) {
+				fetchMuralsByNeighborhood(data.initialNeighborhood, { fit: !initialMural });
 			} else {
 				fetchMurals();
 			}
+			fetchAreas();
 			fetchTags();
 			checkAuth();
 		});
@@ -163,7 +180,7 @@
 		map.on(
 			'moveend',
 			debounce(() => {
-				if (activeSearchQuery) {
+				if (activeSearchQuery || selectedArea) {
 					markerManager.render();
 					return;
 				}
@@ -177,8 +194,10 @@
 			if (!pinDropMode) return;
 
 			pinLocation = { lng: e.lngLat.lng, lat: e.lngLat.lat };
+			locationFromExif = false;
 			placeTempMarker(pinLocation.lng, pinLocation.lat);
 			submitPanel = true;
+			lookupPinAddress(pinLocation.lng, pinLocation.lat);
 
 			if (uploadedImageUrl) {
 				screenUploadedImage(uploadedImageUrl, pinLocation);
@@ -201,6 +220,7 @@
 		return () => {
 			window.removeEventListener('keydown', onKeydown);
 			window.removeEventListener('resize', onResize);
+			geocodeAbortController?.abort();
 			revokeUploadPreview();
 			markerManager.clearAll();
 			map.remove();
@@ -243,6 +263,7 @@
 
 	async function fetchMurals() {
 		if (activeSearchQuery || !map) return;
+		if (selectedArea) return fetchMuralsByNeighborhood(selectedArea);
 
 		const bounds = map.getBounds();
 		const bbox = [
@@ -263,6 +284,79 @@
 		} catch (err) {
 			console.error('Failed to fetch murals:', err);
 		}
+	}
+
+	async function fetchMuralsByNeighborhood(name, { fit = false } = {}) {
+		if (!map) return;
+		try {
+			const params = new URLSearchParams({ neighborhood: name });
+			if (missingOnly) params.set('missingOnly', 'true');
+			if (selectedTag) params.set('tag', selectedTag);
+
+			const res = await fetch(`/api/murals?${params.toString()}`);
+			const data = await res.json();
+			updateMapData(data);
+
+			if (fit && Array.isArray(data)) {
+				const validCoords = data.filter((m) => Number.isFinite(m.lng) && Number.isFinite(m.lat));
+				if (validCoords.length === 1) {
+					map.flyTo({ center: [validCoords[0].lng, validCoords[0].lat], zoom: 15 });
+				} else if (validCoords.length > 1) {
+					const bounds = new mapboxgl.LngLatBounds();
+					for (const m of validCoords) {
+						bounds.extend([m.lng, m.lat]);
+					}
+					map.fitBounds(bounds, { padding: 80, maxZoom: 15, duration: 700 });
+				}
+			}
+		} catch (err) {
+			console.error('Failed to fetch murals by neighborhood:', err);
+		}
+	}
+
+	async function fetchAreas() {
+		try {
+			const res = await fetch('/api/areas');
+			if (res.ok) areas = await res.json();
+		} catch (err) {
+			console.error('Failed to fetch areas:', err);
+		}
+	}
+
+	function selectArea(areaName) {
+		selectedArea = areaName;
+		if (activeSearchQuery) {
+			activeSearchQuery = '';
+			searchInput = '';
+			searchError = '';
+		}
+		if (selectedArea) {
+			fetchMuralsByNeighborhood(selectedArea, { fit: true });
+		} else {
+			fetchMurals();
+		}
+	}
+
+	async function toggleBoundaries() {
+		showBoundaries = !showBoundaries;
+		if (showBoundaries && !boundariesLoaded) {
+			try {
+				const res = await fetch('/api/neighborhoods');
+				if (res.ok) {
+					const geojson = await res.json();
+					markerManager?.setNeighborhoodBoundaries(geojson);
+					boundariesLoaded = true;
+				} else {
+					showBoundaries = false;
+					return;
+				}
+			} catch (err) {
+				console.error('Failed to fetch neighborhood boundaries:', err);
+				showBoundaries = false;
+				return;
+			}
+		}
+		markerManager?.setBoundariesVisible(showBoundaries);
 	}
 
 	async function fetchTags() {
@@ -301,6 +395,7 @@
 			}
 
 			activeSearchQuery = q;
+			selectedArea = '';
 			updateMapData(data.results || []);
 
 			const validCoords = (data.results || []).filter(
@@ -522,17 +617,50 @@
 	}
 
 	function cancelPinDrop() {
+		geocodeAbortController?.abort();
+		geocodeAbortController = null;
+		geocodingLoading = false;
 		pinDropMode = false;
 		submitPanel = false;
 		pinLocation = null;
 		resetPhotoUpload();
 		submitAddress = '';
+		submitNeighborhood = '';
 		submitArtist = '';
+		addressEditedByUser = false;
+		neighborhoodEditedByUser = false;
 		locationFromExif = false;
 		map.getCanvas().style.cursor = '';
 		if (tempMarker) {
 			tempMarker.remove();
 			tempMarker = null;
+		}
+	}
+
+	async function lookupPinAddress(lng, lat) {
+		geocodeAbortController?.abort();
+		const controller = new AbortController();
+		geocodeAbortController = controller;
+		geocodingLoading = true;
+
+		try {
+			const { address, neighborhood } = await reverseGeocode({
+				lng,
+				lat,
+				token: PUBLIC_MAPBOX_TOKEN,
+				signal: controller.signal
+			});
+			if (controller.signal.aborted) return;
+			if (!addressEditedByUser && address) submitAddress = address;
+			if (!neighborhoodEditedByUser && neighborhood) submitNeighborhood = neighborhood;
+		} catch (err) {
+			if (err?.name !== 'AbortError') {
+				console.error('Reverse geocode failed:', err);
+			}
+		} finally {
+			if (geocodeAbortController === controller) {
+				geocodingLoading = false;
+			}
 		}
 	}
 
@@ -588,6 +716,7 @@
 
 				map.flyTo({ center: [gps.longitude, gps.latitude], zoom: 17 });
 				placeTempMarker(gps.longitude, gps.latitude);
+				lookupPinAddress(gps.longitude, gps.latitude);
 			}
 		} catch {
 			// No GPS data — user will drop pin on map
@@ -633,6 +762,7 @@
 					lat: pinLocation.lat,
 					lng: pinLocation.lng,
 					address: submitAddress || undefined,
+					neighborhood: submitNeighborhood || undefined,
 					artist: submitArtist || undefined
 				})
 			});
@@ -683,6 +813,9 @@
 		{searchError}
 		{availableTags}
 		{selectedTag}
+		{areas}
+		{selectedArea}
+		{showBoundaries}
 		{missingOnly}
 		{pinDropMode}
 		{isLoggedIn}
@@ -692,6 +825,8 @@
 		onsearch={runVisualSearch}
 		onclearsearch={clearSearch}
 		ontoggletag={toggleTagFilter}
+		onselectarea={selectArea}
+		ontoggleboundaries={toggleBoundaries}
 		ontogglemissing={() => {
 			missingOnly = !missingOnly;
 			fetchMurals();
@@ -751,8 +886,16 @@
 			{pinLocation}
 			{pinDropMode}
 			{locationFromExif}
+			{geocodingLoading}
 			bind:submitAddress
+			bind:submitNeighborhood
 			bind:submitArtist
+			onaddressinput={() => {
+				addressEditedByUser = submitAddress.trim().length > 0;
+			}}
+			onneighborhoodinput={() => {
+				neighborhoodEditedByUser = submitNeighborhood.trim().length > 0;
+			}}
 			onfileselect={handleFileSelect}
 			onresetphoto={resetPhotoUpload}
 			onsubmit={submitMural}

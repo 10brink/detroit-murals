@@ -68,6 +68,58 @@ export function createMuralMarkerManager({
 		map.on('mouseleave', 'unclustered-point', () => {
 			if (!getPinDropMode()) map.getCanvas().style.cursor = '';
 		});
+
+		// Neighborhood boundary layers (hidden by default, rendered beneath cluster hit layers)
+		map.addSource('neighborhoods', {
+			type: 'geojson',
+			data: { type: 'FeatureCollection', features: [] }
+		});
+
+		map.addLayer(
+			{
+				id: 'neighborhood-fill',
+				type: 'fill',
+				source: 'neighborhoods',
+				paint: {
+					'fill-color': '#d4a574',
+					'fill-opacity': 0.12
+				},
+				layout: { visibility: 'none' }
+			},
+			'clusters'
+		);
+
+		map.addLayer(
+			{
+				id: 'neighborhood-outline',
+				type: 'line',
+				source: 'neighborhoods',
+				paint: {
+					'line-color': '#d4a574',
+					'line-width': 2,
+					'line-opacity': 0.65
+				},
+				layout: { visibility: 'none' }
+			},
+			'clusters'
+		);
+
+		map.addLayer({
+			id: 'neighborhood-label',
+			type: 'symbol',
+			source: 'neighborhoods',
+			layout: {
+				'text-field': ['get', 'neighborhood'],
+				'text-font': ['DIN Pro Medium', 'Arial Unicode MS Bold'],
+				'text-size': 12,
+				visibility: 'none'
+			},
+			paint: {
+				'text-color': '#8B6914',
+				'text-halo-color': '#fff',
+				'text-halo-width': 1.5
+			}
+		});
 	}
 
 	function clearThumbnails() {
@@ -237,6 +289,20 @@ export function createMuralMarkerManager({
 		}
 	}
 
+	function setNeighborhoodBoundaries(geojson) {
+		const source = map.getSource('neighborhoods');
+		if (source) source.setData(geojson);
+	}
+
+	function setBoundariesVisible(visible) {
+		const vis = visible ? 'visible' : 'none';
+		for (const layerId of ['neighborhood-fill', 'neighborhood-outline', 'neighborhood-label']) {
+			if (map.getLayer(layerId)) {
+				map.setLayoutProperty(layerId, 'visibility', vis);
+			}
+		}
+	}
+
 	function clearAll() {
 		clearThumbnails();
 		clearClusterMarkers();
@@ -245,6 +311,8 @@ export function createMuralMarkerManager({
 	return {
 		setupSource,
 		setMurals,
+		setNeighborhoodBoundaries,
+		setBoundariesVisible,
 		render,
 		clearAll
 	};

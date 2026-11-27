@@ -10,6 +10,9 @@
 		searchError = '',
 		availableTags = [],
 		selectedTag = '',
+		areas = [],
+		selectedArea = '',
+		showBoundaries = false,
 		missingOnly = false,
 		pinDropMode = false,
 		isLoggedIn = false,
@@ -19,6 +22,8 @@
 		onsearch = () => {},
 		onclearsearch = () => {},
 		ontoggletag = () => {},
+		onselectarea = () => {},
+		ontoggleboundaries = () => {},
 		ontogglemissing = () => {},
 		onenterpindrop = () => {},
 		oncancelpindrop = () => {},
@@ -28,6 +33,7 @@
 	} = $props();
 
 	let mobileMenuSheet = $state(false);
+	let mobileAreaSheet = $state(false);
 </script>
 
 <!-- Desktop controls (top-left) -->
@@ -61,6 +67,32 @@
 				{searching ? '...' : 'Search'}
 			</button>
 		</form>
+
+		{#if areas.length > 0}
+			<label for="desktop-neighborhood-select" class="sr-only">Filter by neighborhood</label>
+			<select
+				id="desktop-neighborhood-select"
+				value={selectedArea}
+				onchange={(e) => onselectarea(e.currentTarget.value)}
+				class="bg-white/90 backdrop-blur-sm text-gray-800 px-3 py-2 rounded-lg shadow-lg text-sm font-medium border border-gray-200 hover:bg-white cursor-pointer focus:outline-none max-w-48"
+			>
+				<option value="">All Neighborhoods</option>
+				{#each areas as area (area.neighborhood)}
+					<option value={area.neighborhood}>{area.neighborhood} ({area.count})</option>
+				{/each}
+			</select>
+		{/if}
+
+		<button
+			type="button"
+			onclick={ontoggleboundaries}
+			class="backdrop-blur-sm px-3.5 py-2 rounded-lg shadow-lg text-sm font-medium cursor-pointer transition-colors
+				{showBoundaries
+					? 'bg-amber-500/90 text-white hover:bg-amber-600'
+					: 'bg-white/90 text-gray-800 border border-gray-200 hover:bg-white'}"
+		>
+			Boundaries
+		</button>
 
 		<button
 			type="button"
@@ -219,14 +251,14 @@
 	<div class="md:hidden fixed bottom-0 inset-x-0 z-10 bg-white/95 backdrop-blur-sm border-t border-gray-200 px-3 py-2 flex gap-2 safe-area-pb">
 		<button
 			type="button"
-			onclick={ontogglemissing}
-			class="min-h-12 px-3 rounded-lg text-sm font-medium cursor-pointer transition-colors
-				{missingOnly
+			onclick={() => { mobileAreaSheet = true; }}
+			class="min-h-12 px-3 rounded-lg text-sm font-medium cursor-pointer transition-colors max-w-36 truncate
+				{selectedArea
 					? 'bg-[#d4a574] text-white'
-					: 'bg-gray-100 text-gray-600'}"
-			title="Show murals without photos"
+					: 'bg-gray-100 text-gray-700'}"
+			title="Filter by neighborhood"
 		>
-			No Photo
+			{selectedArea || 'Areas'}
 		</button>
 
 		{#if !pinDropMode}
@@ -258,10 +290,46 @@
 	</div>
 {/if}
 
+<!-- Mobile neighborhood picker sheet -->
+{#if mobileAreaSheet}
+	<BottomSheet open={true} snapPoints={[55, 85]} initialSnap={0} onclose={() => { mobileAreaSheet = false; }}>
+		<h3 class="text-gray-800 font-semibold text-base mb-3 px-2">Neighborhoods</h3>
+		<div class="space-y-1">
+			<button
+				type="button"
+				onclick={() => { onselectarea(''); mobileAreaSheet = false; }}
+				class="w-full min-h-12 text-left px-4 rounded-lg text-base transition-colors
+					{selectedArea === '' ? 'font-semibold bg-gray-100 text-gray-900' : 'text-gray-800 hover:bg-gray-100'}"
+			>
+				All Neighborhoods
+			</button>
+			{#each areas as area (area.neighborhood)}
+				<button
+					type="button"
+					onclick={() => { onselectarea(area.neighborhood); mobileAreaSheet = false; }}
+					class="w-full min-h-12 text-left px-4 rounded-lg text-base transition-colors flex items-center justify-between
+						{selectedArea === area.neighborhood ? 'font-semibold bg-[#d4a574]/15 text-[#8b6334]' : 'text-gray-800 hover:bg-gray-100'}"
+				>
+					<span class="truncate">{area.neighborhood}</span>
+					<span class="text-gray-400 text-sm ml-2">({area.count})</span>
+				</button>
+			{/each}
+		</div>
+	</BottomSheet>
+{/if}
+
 <!-- Mobile overflow menu sheet -->
 {#if mobileMenuSheet}
 	<BottomSheet open={true} snapPoints={[45]} initialSnap={0} onclose={() => { mobileMenuSheet = false; }}>
 		<div class="space-y-2">
+			<button
+				type="button"
+				onclick={() => { ontoggleboundaries(); mobileMenuSheet = false; }}
+				class="w-full min-h-12 text-left px-4 rounded-lg text-base transition-colors
+					{showBoundaries ? 'text-amber-600 font-semibold hover:bg-gray-100' : 'text-gray-800 hover:bg-gray-100'}"
+			>
+				{showBoundaries ? 'Hide Neighborhood Boundaries' : 'Show Neighborhood Boundaries'}
+			</button>
 			<button
 				type="button"
 				onclick={() => { ontogglemissing(); mobileMenuSheet = false; }}

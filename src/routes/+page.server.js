@@ -6,7 +6,7 @@ import { parseMapUrlParams } from '$lib/url-state.js';
 
 /** @type {import('./$types').PageServerLoad} */
 export async function load({ url, cookies }) {
-	const { muralId, tag, q } = parseMapUrlParams(url.searchParams);
+	const { muralId, tag, neighborhood, q } = parseMapUrlParams(url.searchParams);
 	let initialMural = null;
 
 	if (muralId) {
@@ -36,6 +36,7 @@ export async function load({ url, cookies }) {
 	return {
 		initialMural,
 		initialTag: tag,
+		initialNeighborhood: neighborhood,
 		initialQuery: q,
 		origin: url.origin
 	};

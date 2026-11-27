@@ -16,8 +16,12 @@
 		pinLocation = null,
 		pinDropMode = false,
 		locationFromExif = false,
+		geocodingLoading = false,
 		submitAddress = $bindable(''),
+		submitNeighborhood = $bindable(''),
 		submitArtist = $bindable(''),
+		onaddressinput = () => {},
+		onneighborhoodinput = () => {},
 		onfileselect = () => {},
 		onresetphoto = () => {},
 		onsubmit = () => {},
@@ -130,7 +134,9 @@
 
 	{@render screeningBanner()}
 
-	<input type="text" placeholder="Address (optional)" bind:value={submitAddress}
+	<input type="text" placeholder={geocodingLoading ? 'Looking up address...' : 'Address (optional)'} bind:value={submitAddress} oninput={onaddressinput}
+		class="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-gray-800 mb-2 focus:outline-none focus:border-blue-400" />
+	<input type="text" placeholder={geocodingLoading ? 'Looking up neighborhood...' : 'Neighborhood (optional)'} bind:value={submitNeighborhood} oninput={onneighborhoodinput}
 		class="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-gray-800 mb-2 focus:outline-none focus:border-blue-400" />
 	<input type="text" placeholder="Artist (optional)" bind:value={submitArtist}
 		class="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-gray-800 mb-4 focus:outline-none focus:border-blue-400" />
@@ -190,7 +196,9 @@
 		{@render screeningBanner()}
 
 		<div class="space-y-3 mb-4">
-			<input type="text" placeholder="Address (optional)" bind:value={submitAddress}
+			<input type="text" placeholder={geocodingLoading ? 'Looking up address...' : 'Address (optional)'} bind:value={submitAddress} oninput={onaddressinput}
+				class="w-full px-4 py-3 rounded-lg border border-gray-200 text-base text-gray-800 focus:outline-none focus:border-blue-400" />
+			<input type="text" placeholder={geocodingLoading ? 'Looking up neighborhood...' : 'Neighborhood (optional)'} bind:value={submitNeighborhood} oninput={onneighborhoodinput}
 				class="w-full px-4 py-3 rounded-lg border border-gray-200 text-base text-gray-800 focus:outline-none focus:border-blue-400" />
 			<input type="text" placeholder="Artist (optional)" bind:value={submitArtist}
 				class="w-full px-4 py-3 rounded-lg border border-gray-200 text-base text-gray-800 focus:outline-none focus:border-blue-400" />

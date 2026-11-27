@@ -1,4 +1,4 @@
-// Shareable URL state helpers — parses/builds ?mural=, ?tag=, ?q= query params and Open Graph share metadata
+// Shareable URL state helpers — parses/builds ?mural=, ?tag=, ?neighborhood=, ?q= query params and Open Graph share metadata
 import { cloudinaryUrl } from './cloudinary.js';
 import { MURAL_TAG_IDS } from './vision-config.js';
 
@@ -10,7 +10,7 @@ const DEFAULT_DESCRIPTION =
  * Parses shareable map state from URLSearchParams.
  * @param {URLSearchParams} searchParams
  * @param {Set<string>} [validTagIds]
- * @returns {{ muralId: number | null, tag: string, q: string }}
+ * @returns {{ muralId: number | null, tag: string, neighborhood: string, q: string }}
  */
 export function parseMapUrlParams(searchParams, validTagIds = MURAL_TAG_IDS) {
 	const rawMural = (searchParams.get('mural') || '').trim();
@@ -20,20 +20,25 @@ export function parseMapUrlParams(searchParams, validTagIds = MURAL_TAG_IDS) {
 	const rawTag = (searchParams.get('tag') || '').trim();
 	const tag = rawTag && validTagIds.has(rawTag) ? rawTag : '';
 
+	const neighborhood = (searchParams.get('neighborhood') || '').trim().slice(0, 100);
+
 	const rawQ = (searchParams.get('q') || '').trim().slice(0, 160);
 	const q = rawQ.length >= 2 ? rawQ : '';
 
-	return { muralId, tag, q };
+	return { muralId, tag, neighborhood, q };
 }
 
 /**
- * Builds a relative (or absolute) URL with normalized mural, tag, and q query parameters.
+ * Builds a relative (or absolute) URL with normalized mural, tag, neighborhood, and q query parameters.
  * Preserves unrelated query parameters (e.g. UTM tags) and hash fragments.
  * @param {string | URL} baseUrl
- * @param {{ muralId?: number | null, tag?: string, q?: string, absolute?: boolean }} state
+ * @param {{ muralId?: number | null, tag?: string, neighborhood?: string, q?: string, absolute?: boolean }} state
  * @returns {string}
  */
-export function buildMapUrl(baseUrl, { muralId = null, tag = '', q = '', absolute = false } = {}) {
+export function buildMapUrl(
+	baseUrl,
+	{ muralId = null, tag = '', neighborhood = '', q = '', absolute = false } = {}
+) {
 	const url = baseUrl instanceof URL ? new URL(baseUrl.toString()) : new URL(baseUrl, 'http://localhost');
 
 	if (Number.isInteger(muralId) && muralId > 0) {
@@ -47,6 +52,13 @@ export function buildMapUrl(baseUrl, { muralId = null, tag = '', q = '', absolut
 		url.searchParams.set('tag', cleanTag);
 	} else {
 		url.searchParams.delete('tag');
+	}
+
+	const cleanNeighborhood = typeof neighborhood === 'string' ? neighborhood.trim().slice(0, 100) : '';
+	if (cleanNeighborhood) {
+		url.searchParams.set('neighborhood', cleanNeighborhood);
+	} else {
+		url.searchParams.delete('neighborhood');
 	}
 
 	const cleanQ = typeof q === 'string' ? q.trim().slice(0, 160) : '';

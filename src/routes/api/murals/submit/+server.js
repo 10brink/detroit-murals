@@ -26,6 +26,7 @@ export async function POST({ request }) {
 
 		const address = sanitizeString(body.address, 200);
 		const artist = sanitizeString(body.artist, 200);
+		const neighborhood = sanitizeString(body.neighborhood, 100);
 
 		const title = artist
 			? `${address || 'Unknown location'} — ${artist}`
@@ -90,16 +91,16 @@ export async function POST({ request }) {
 
 		const result = await query(
 			`INSERT INTO murals (
-				title, address, artist, image_url, source, status, geom,
+				title, address, artist, neighborhood, image_url, source, status, geom,
 				siglip_embedding, dinov2_embedding, tags, tag_scores,
 				mural_score, duplicate_of, duplicate_score, duplicate_distance_m,
 				embeddings_updated_at
 			)
 			 VALUES (
-				$1, $2, $3, $4, 'user', 'pending', ST_SetSRID(ST_MakePoint($5, $6), 4326),
-				$7::vector, $8::vector, $9, $10::jsonb,
-				$11, $12, $13, $14,
-				CASE WHEN $7 IS NOT NULL THEN NOW() ELSE NULL END
+				$1, $2, $3, $4, $5, 'user', 'pending', ST_SetSRID(ST_MakePoint($6, $7), 4326),
+				$8::vector, $9::vector, $10, $11::jsonb,
+				$12, $13, $14, $15,
+				CASE WHEN $8 IS NOT NULL THEN NOW() ELSE NULL END
 			)
 			 RETURNING id, title, name, address, artist, neighborhood, image_url,
 				source, status, flag_count, created_at, tags, mural_score,
@@ -109,6 +110,7 @@ export async function POST({ request }) {
 				title,
 				address,
 				artist,
+				neighborhood,
 				image_url,
 				lng,
 				lat,
