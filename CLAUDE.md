@@ -16,6 +16,9 @@ npm run preview      # Preview production build locally
 npm run migrate              # Run pending SQL migrations (uses .env)
 npm run migrate:staging      # Run migrations against staging DB (.env.staging)
 
+npm run backfill:embeddings          # Compute SigLIP + DINOv2 embeddings & auto-tags (uses .env)
+npm run backfill:embeddings:staging  # Backfill embeddings against staging DB
+
 npm run deploy               # Full deploy: install, migrate, build, PM2 restart (uses .env)
 npm run deploy:staging       # Deploy to staging (.env.staging)
 ```
@@ -27,14 +30,20 @@ Migrations use a custom runner (`scripts/migrate.js`) that tracks applied files 
 **Single-page SvelteKit app** — one route (`src/routes/+page.svelte`) contains the entire UI: Mapbox map, lightbox, edit mode, pin-drop submission panel. All state uses Svelte 5 runes (`$state`, `$derived`).
 
 **API routes** (SvelteKit server routes, no separate backend):
-- `GET /api/murals` — bbox viewport query or neighborhood filter (PostGIS spatial)
+- `GET /api/murals` — bbox viewport query, neighborhood filter, or style `?tag=` filter (PostGIS + GIN)
 - `POST /api/murals` — flag a mural as removed
-- `POST /api/murals/submit` — create user-submitted mural
+- `GET /api/murals/[id]/similar` — visually similar murals via SigLIP + pgvector cosine distance
+- `GET /api/murals/search` — multimodal text-to-image search via SigLIP text embeddings + metadata boost
+- `POST /api/murals/screen` — pre-submit DINOv2 duplicate check + SigLIP non-mural spam check
+- `POST /api/murals/submit` — create user-submitted mural (with vision screening, embeddings & auto-tags)
 - `POST /api/murals/edit` — edit mural metadata
+- `GET /api/tags` — distinct auto-generated style/theme tags with counts
 - `GET /api/areas` — distinct neighborhoods with counts
 - `GET /api/neighborhoods` — neighborhood boundary GeoJSON polygons
 
-**Database**: PostgreSQL 17 on Neon with PostGIS. Raw SQL via `pg` (node-postgres) — no ORM because Prisma doesn't support PostGIS. Connection pool in `src/lib/db.js`.
+**Database**: PostgreSQL 17 on Neon with PostGIS and `pgvector` (HNSW cosine indexes for 768-dim SigLIP and 384-dim DINOv2 embeddings). Raw SQL via `pg` (node-postgres) — no ORM because Prisma doesn't support PostGIS. Connection pool in `src/lib/db.js`.
+
+**Computer Vision / ML**: Pure Node.js ONNX inference via `@huggingface/transformers` (`src/lib/vision.js`, `src/lib/vision-config.js`, `src/lib/vision-cache.js`). Uses quantized `Xenova/siglip-base-patch16-224` (768-dim) for visual similarity, text-to-image search, zero-shot style tagging, and mural-vs-spam detection, plus `Xenova/dinov2-small` (384-dim) combined with PostGIS proximity for near-duplicate photo detection.
 
 **Images**: Seed data uses GitHub raw URLs. User submissions upload directly from browser to Cloudinary (unsigned preset).
 

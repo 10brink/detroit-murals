@@ -5,7 +5,7 @@
  * @returns {string}
  */
 export function cloudinaryUrl(url, { width, height, quality = 'auto', format = 'auto', crop = 'fill' } = {}) {
-	if (!url?.includes('res.cloudinary.com')) return url;
+	if (!url?.includes('res.cloudinary.com')) return url ?? '';
 
 	const transforms = [];
 	if (crop) transforms.push(`c_${crop}`);

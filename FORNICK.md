@@ -217,3 +217,26 @@ npm ci && npm run build
 pm2 start build/index.js --name mural-map
 # Nginx: proxy :80 → localhost:3000
 ```
+
+## Computer Vision: Visual Search, Auto-Tagging & Duplicate Detection
+
+Think of the map as gaining two pairs of eyes that run directly inside Node.js (via `@huggingface/transformers` + ONNX, zero extra servers or paid APIs):
+
+1. **The Art Critic (`SigLIP` — `Xenova/siglip-base-patch16-224`, 768 numbers per photo)**
+   - Understands both **images and English text** in the same 768-dimensional "meaning space."
+   - **Visually similar murals**: Clicking any mural queries `GET /api/murals/[id]/similar`, which asks Neon `pgvector` for the 8 nearest murals by cosine distance (`<=>`) across all of Detroit.
+   - **Auto-tagging**: Every mural photo is compared against 12 prompt-ensembled style/theme concepts (`portrait`, `geometric`, `floral`, `detroit-history`, `abstract`, `wildlife`, `typography`, `music-culture`, `surreal`, `monochrome`, `community`, `automotive`). Top tags are saved in a GIN-indexed `tags TEXT[]` column so you can filter the map with one click.
+   - **Text-to-image visual search**: Typing `"floral portrait"` or `"neon bird"` into the search bar converts your words into a 768-dim vector via `GET /api/murals/search` and ranks murals by visual similarity (plus a small boost if your query matches an artist, neighborhood, or address).
+   - **Spam / non-mural filter**: Compares each upload against positive mural prompts vs. non-mural prompts (selfies, screenshots, food, blank walls). Obvious non-murals (`mural_score < 0.25`) are blocked at submit time; borderline ones (`0.25–0.50`) get an admin warning badge.
+
+2. **The Detective (`DINOv2` — `Xenova/dinov2-small`, 384 numbers per photo)**
+   - Trained purely on visual geometry and structure — great at spotting **the exact same mural photographed from a slightly different angle or lighting**, without confusing two different portraits!
+   - When a user uploads a photo, `POST /api/murals/screen` checks DINOv2 similarity + PostGIS distance (`ST_Distance`). If a photo matches an existing mural within 150m (`>= 72%` visual match) or anywhere (`>= 86%`), the uploader sees a live "Possible duplicate" preview before submitting, and admins see a side-by-side comparison card in `PendingPanel`.
+   - `src/lib/vision-cache.js` caches the screening result for 15 minutes so clicking Submit doesn't re-run the models a second time.
+
+### Running the Backfill
+```bash
+npm run migrate              # Applies 004_add_vision_embeddings.sql (enables pgvector + HNSW indexes)
+npm run backfill:embeddings  # Computes SigLIP + DINOv2 vectors and auto-tags for all murals missing them
+# Optional: node --env-file=.env scripts/backfill-embeddings.js --retag-only
+```
