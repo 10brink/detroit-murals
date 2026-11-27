@@ -4,13 +4,19 @@ import { createSessionToken, SESSION_MAX_AGE, verifySessionToken } from './sessi
 
 const COOKIE_NAME = 'mural_admin_session';
 
-export function createSession(cookies) {
+export function isSecureRequest(url, request) {
+	const forwardedProto = request?.headers?.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+	if (forwardedProto) return forwardedProto === 'https';
+	return url?.protocol === 'https:';
+}
+
+export function createSession(cookies, { secure = true } = {}) {
 	const token = createSessionToken(ADMIN_PASSWORD);
 	cookies.set(COOKIE_NAME, token, {
 		path: '/',
 		httpOnly: true,
 		sameSite: 'strict',
-		secure: true,
+		secure,
 		maxAge: SESSION_MAX_AGE
 	});
 	return token;

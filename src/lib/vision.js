@@ -1,4 +1,5 @@
 // Computer vision inference module — lazy-loaded ONNX SigLIP (style/text/tags/spam) and DINOv2 (near-duplicate) models
+import { resolve } from 'path';
 import {
 	AutoImageProcessor,
 	AutoModel,
@@ -6,9 +7,11 @@ import {
 	AutoTokenizer,
 	RawImage,
 	SiglipTextModel,
-	SiglipVisionModel
+	SiglipVisionModel,
+	env as transformersEnv
 } from '@huggingface/transformers';
 import { cloudinaryUrl } from './cloudinary.js';
+import { createConcurrencyQueue } from './rate-limit.js';
 import {
 	DINOV2_DIM,
 	DINOV2_MODEL_ID,
@@ -23,8 +26,13 @@ import {
 	selectAutoTags
 } from './vision-config.js';
 
+// Store ONNX weights outside node_modules so `npm ci` deploys don't wipe the ~250MB model cache
+transformersEnv.cacheDir = resolve(process.env.VISION_CACHE_DIR || '.vision-cache');
+
 const MODEL_DTYPE = process.env.VISION_MODEL_DTYPE || 'q8';
 const IMAGE_FETCH_TIMEOUT_MS = 15_000;
+const VISION_MAX_CONCURRENCY = Number(process.env.VISION_MAX_CONCURRENCY || 1);
+const inferenceQueue = createConcurrencyQueue(Number.isFinite(VISION_MAX_CONCURRENCY) ? VISION_MAX_CONCURRENCY : 1);
 
 let siglipVisionPromise = null;
 let siglipTextPromise = null;
@@ -36,7 +44,12 @@ function getSiglipVision() {
 		siglipVisionPromise = Promise.all([
 			AutoProcessor.from_pretrained(SIGLIP_MODEL_ID),
 			SiglipVisionModel.from_pretrained(SIGLIP_MODEL_ID, { dtype: MODEL_DTYPE })
-		]).then(([processor, model]) => ({ processor, model }));
+		])
+			.then(([processor, model]) => ({ processor, model }))
+			.catch((err) => {
+				siglipVisionPromise = null;
+				throw err;
+			});
 	}
 	return siglipVisionPromise;
 }
@@ -46,7 +59,12 @@ function getSiglipText() {
 		siglipTextPromise = Promise.all([
 			AutoTokenizer.from_pretrained(SIGLIP_MODEL_ID),
 			SiglipTextModel.from_pretrained(SIGLIP_MODEL_ID, { dtype: MODEL_DTYPE })
-		]).then(([tokenizer, model]) => ({ tokenizer, model }));
+		])
+			.then(([tokenizer, model]) => ({ tokenizer, model }))
+			.catch((err) => {
+				siglipTextPromise = null;
+				throw err;
+			});
 	}
 	return siglipTextPromise;
 }
@@ -56,7 +74,12 @@ function getDinov2() {
 		dinov2Promise = Promise.all([
 			AutoImageProcessor.from_pretrained(DINOV2_MODEL_ID),
 			AutoModel.from_pretrained(DINOV2_MODEL_ID, { dtype: MODEL_DTYPE })
-		]).then(([processor, model]) => ({ processor, model }));
+		])
+			.then(([processor, model]) => ({ processor, model }))
+			.catch((err) => {
+				dinov2Promise = null;
+				throw err;
+			});
 	}
 	return dinov2Promise;
 }
@@ -105,17 +128,19 @@ export async function fetchRawImage(url) {
  * @returns {Promise<Float32Array[]>}
  */
 export async function embedTexts(texts) {
-	const { tokenizer, model } = await getSiglipText();
-	const inputs = tokenizer(texts, { padding: 'max_length', truncation: true });
-	const output = await model(inputs);
-	const data = output.pooler_output.data;
+	return inferenceQueue.run(async () => {
+		const { tokenizer, model } = await getSiglipText();
+		const inputs = tokenizer(texts, { padding: 'max_length', truncation: true });
+		const output = await model(inputs);
+		const data = output.pooler_output.data;
 
-	const embeddings = [];
-	for (let i = 0; i < texts.length; i++) {
-		const slice = data.subarray(i * SIGLIP_DIM, (i + 1) * SIGLIP_DIM);
-		embeddings.push(l2Normalize(slice));
-	}
-	return embeddings;
+		const embeddings = [];
+		for (let i = 0; i < texts.length; i++) {
+			const slice = data.subarray(i * SIGLIP_DIM, (i + 1) * SIGLIP_DIM);
+			embeddings.push(l2Normalize(slice));
+		}
+		return embeddings;
+	});
 }
 
 /**
@@ -171,7 +196,10 @@ async function getPromptBank() {
 			const negativeEmbeddings = allEmbeddings.slice(negStart, negStart + MURAL_NEGATIVE_PROMPTS.length);
 
 			return { tagEmbeddings, positiveEmbeddings, negativeEmbeddings };
-		})();
+		})().catch((err) => {
+			promptBankPromise = null;
+			throw err;
+		});
 	}
 	return promptBankPromise;
 }
@@ -182,10 +210,12 @@ async function getPromptBank() {
  * @returns {Promise<Float32Array>}
  */
 export async function embedRawImageSiglip(rawImage) {
-	const { processor, model } = await getSiglipVision();
-	const inputs = await processor(rawImage);
-	const output = await model(inputs);
-	return l2Normalize(output.pooler_output.data.subarray(0, SIGLIP_DIM));
+	return inferenceQueue.run(async () => {
+		const { processor, model } = await getSiglipVision();
+		const inputs = await processor(rawImage);
+		const output = await model(inputs);
+		return l2Normalize(output.pooler_output.data.subarray(0, SIGLIP_DIM));
+	});
 }
 
 /**
@@ -195,32 +225,34 @@ export async function embedRawImageSiglip(rawImage) {
  * @returns {Promise<Float32Array>}
  */
 export async function embedRawImageDinov2(rawImage) {
-	const { processor, model } = await getDinov2();
-	const inputs = await processor(rawImage);
-	const output = await model(inputs);
-	const [, numTokens, hiddenSize] = output.last_hidden_state.dims;
-	const data = output.last_hidden_state.data;
+	return inferenceQueue.run(async () => {
+		const { processor, model } = await getDinov2();
+		const inputs = await processor(rawImage);
+		const output = await model(inputs);
+		const [, numTokens, hiddenSize] = output.last_hidden_state.dims;
+		const data = output.last_hidden_state.data;
 
-	const cls = l2Normalize(data.subarray(0, hiddenSize));
-	const patchMean = new Float32Array(hiddenSize);
-	const patchCount = Math.max(1, numTokens - 1);
+		const cls = l2Normalize(data.subarray(0, hiddenSize));
+		const patchMean = new Float32Array(hiddenSize);
+		const patchCount = Math.max(1, numTokens - 1);
 
-	for (let t = 1; t < numTokens; t++) {
-		const offset = t * hiddenSize;
-		for (let d = 0; d < hiddenSize; d++) {
-			patchMean[d] += data[offset + d];
+		for (let t = 1; t < numTokens; t++) {
+			const offset = t * hiddenSize;
+			for (let d = 0; d < hiddenSize; d++) {
+				patchMean[d] += data[offset + d];
+			}
 		}
-	}
-	for (let d = 0; d < hiddenSize; d++) {
-		patchMean[d] /= patchCount;
-	}
-	const normPatches = l2Normalize(patchMean);
+		for (let d = 0; d < hiddenSize; d++) {
+			patchMean[d] /= patchCount;
+		}
+		const normPatches = l2Normalize(patchMean);
 
-	const combined = new Float32Array(DINOV2_DIM);
-	for (let d = 0; d < DINOV2_DIM; d++) {
-		combined[d] = 0.5 * cls[d] + 0.5 * normPatches[d];
-	}
-	return l2Normalize(combined);
+		const combined = new Float32Array(DINOV2_DIM);
+		for (let d = 0; d < DINOV2_DIM; d++) {
+			combined[d] = 0.5 * cls[d] + 0.5 * normPatches[d];
+		}
+		return l2Normalize(combined);
+	});
 }
 
 /**

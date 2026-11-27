@@ -97,10 +97,8 @@
 {/snippet}
 
 <!-- Desktop panel -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	class="absolute top-4 right-16 z-10 w-80 max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white/95 backdrop-blur-sm rounded-xl shadow-2xl border border-gray-200 p-5 {isMobile ? 'hidden' : 'block'}"
-	onclick={(e) => e.stopPropagation()}
 >
 	<h3 class="text-gray-800 font-semibold text-base mb-4">Add a Mural</h3>
 

@@ -2,6 +2,7 @@
 <script>
 	import BottomSheet from './BottomSheet.svelte';
 	import { cloudinaryUrl } from './cloudinary.js';
+	import { buildMapUrl } from './url-state.js';
 	import { MURAL_TAG_MAP } from './vision-config.js';
 
 	let {
@@ -30,9 +31,13 @@
 	// Visually similar murals state
 	let similarMurals = $state([]);
 	let loadingSimilar = $state(false);
+	let shareCopied = $state(false);
+	let shareResetTimer;
 
 	$effect(() => {
 		const id = mural?.id;
+		shareCopied = false;
+		clearTimeout(shareResetTimer);
 		if (!id) {
 			similarMurals = [];
 			loadingSimilar = false;
@@ -72,6 +77,35 @@
 		return `${(meters / 1609.34).toFixed(1)} mi`;
 	}
 
+	async function shareMural() {
+		if (!mural?.id || typeof window === 'undefined') return;
+		const url = buildMapUrl(`${window.location.origin}${window.location.pathname}`, {
+			muralId: mural.id,
+			absolute: true
+		});
+		const title = mural.name || mural.title || mural.address || 'Detroit Mural';
+
+		if (isMobile && typeof navigator !== 'undefined' && navigator.share) {
+			try {
+				await navigator.share({ title, url });
+				return;
+			} catch (err) {
+				if (err?.name === 'AbortError') return;
+			}
+		}
+
+		try {
+			await navigator.clipboard.writeText(url);
+			shareCopied = true;
+			clearTimeout(shareResetTimer);
+			shareResetTimer = setTimeout(() => {
+				shareCopied = false;
+			}, 2000);
+		} catch (err) {
+			console.error('Failed to copy share link:', err);
+		}
+	}
+
 	// Swipe tracking for mobile image navigation
 	let touchStartX = 0;
 	let touchStartY = 0;
@@ -92,31 +126,34 @@
 
 {#if mural}
 	<!-- Desktop lightbox -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="fixed inset-0 z-50 items-center justify-center bg-black/70 backdrop-blur-xs p-4 overflow-y-auto {isMobile ? 'hidden' : 'flex'}"
-		onclick={onclose}
+		role="dialog"
+		aria-modal="true"
+		aria-label={mural.name || mural.title || 'Mural details'}
+		class="fixed inset-0 z-50 items-center justify-center p-4 overflow-y-auto {isMobile ? 'hidden' : 'flex'}"
 	>
+		<!-- Backdrop dismiss button -->
+		<button
+			type="button"
+			tabindex="-1"
+			aria-label="Close lightbox"
+			onclick={onclose}
+			class="fixed inset-0 bg-black/70 backdrop-blur-xs border-0 cursor-default"
+		></button>
+
 		<!-- Left arrow -->
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="fixed left-4 top-1/2 -translate-y-1/2 z-10"
-			onclick={(e) => { e.stopPropagation(); onnavigate(-1); }}
-		>
+		<div class="fixed left-4 top-1/2 -translate-y-1/2 z-10">
 			<button
 				type="button"
 				aria-label="Previous mural"
+				onclick={() => onnavigate(-1)}
 				class="w-12 h-12 bg-black/60 hover:bg-black/80 text-white rounded-full flex items-center justify-center text-2xl cursor-pointer transition-colors"
 			>
 				&#8249;
 			</button>
 		</div>
 
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="relative max-w-4xl w-full max-h-[92vh] mx-16 my-auto flex flex-col items-center overflow-y-auto"
-			onclick={(e) => e.stopPropagation()}
-		>
+		<div class="relative z-10 max-w-4xl w-full max-h-[92vh] mx-16 my-auto flex flex-col items-center overflow-y-auto">
 			<div class="relative inline-block">
 				<img
 					src={cloudinaryUrl(mural.image_url, { width: 1200, crop: null })}
@@ -134,7 +171,7 @@
 			</div>
 
 			{#if editing}
-				<div class="mt-3 w-72 mx-auto" onclick={(e) => e.stopPropagation()}>
+				<div class="mt-3 w-72 mx-auto">
 					<input type="text" placeholder="Mural name" bind:value={editName}
 						class="w-full px-3 py-1.5 rounded-lg bg-white/15 border border-white/30 text-white text-sm mb-2 focus:outline-none focus:border-white/60 placeholder:text-white/40" />
 					<input type="text" placeholder="Artist" bind:value={editArtist}
@@ -196,6 +233,13 @@
 				</div>
 
 				<div class="mt-2.5 flex justify-center gap-2">
+					<button
+						type="button"
+						onclick={(e) => { e.stopPropagation(); shareMural(); }}
+						class="px-4 py-1.5 text-sm rounded-lg transition-colors cursor-pointer {shareCopied ? 'bg-green-500/80 text-white' : 'bg-white/20 text-white/85 hover:bg-white/30'}"
+					>
+						{shareCopied ? 'Link copied!' : 'Share'}
+					</button>
 					{#if isLoggedIn}
 						<button
 							type="button"
@@ -265,14 +309,11 @@
 		</div>
 
 		<!-- Right arrow -->
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="fixed right-4 top-1/2 -translate-y-1/2 z-10"
-			onclick={(e) => { e.stopPropagation(); onnavigate(1); }}
-		>
+		<div class="fixed right-4 top-1/2 -translate-y-1/2 z-10">
 			<button
 				type="button"
 				aria-label="Next mural"
+				onclick={() => onnavigate(1)}
 				class="w-12 h-12 bg-black/60 hover:bg-black/80 text-white rounded-full flex items-center justify-center text-2xl cursor-pointer transition-colors"
 			>
 				&#8250;
@@ -357,6 +398,10 @@
 				</div>
 
 				<div class="mt-4 flex gap-3">
+					<button type="button" onclick={shareMural}
+						class="flex-1 min-h-12 rounded-lg text-sm font-medium cursor-pointer transition-colors {shareCopied ? 'bg-green-500 text-white' : 'border border-gray-200 text-gray-700 hover:bg-gray-50'}">
+						{shareCopied ? 'Copied!' : 'Share'}
+					</button>
 					{#if isLoggedIn}
 						<button type="button" onclick={onstartedit}
 							class="flex-1 min-h-12 rounded-lg border border-gray-200 text-gray-600 text-sm font-medium cursor-pointer hover:bg-gray-50 transition-colors">Edit</button>

@@ -3,8 +3,11 @@
 import { json } from '@sveltejs/kit';
 import { query } from '$lib/db.js';
 import { isAdmin } from '$lib/auth.js';
+import { createTtlSet } from '$lib/rate-limit.js';
 import { isValidId } from '$lib/validate.js';
 import { MURAL_TAG_IDS } from '$lib/vision-config.js';
+
+const VALID_STATUSES = new Set(['approved', 'pending', 'rejected']);
 
 const COLS = `m.id, m.mural_id, m.name, m.title, m.address, m.artist,
 	m.neighborhood, m.image_url, m.notes, m.flag_count, m.status, m.created_at,
@@ -19,8 +22,8 @@ const PENDING_DUP_COLS = `,
 
 const FLAG_THRESHOLD = 3;
 
-// Track ip:muralId pairs to prevent duplicate flags (resets on server restart)
-const flaggedPairs = new Set();
+// Bounded TTL set of ip:muralId pairs to prevent duplicate flags without unbounded memory growth
+const flaggedPairs = createTtlSet({ ttlMs: 24 * 60 * 60 * 1000, maxEntries: 20_000 });
 
 export async function GET({ url, cookies }) {
 	const neighborhood = url.searchParams.get('neighborhood');
@@ -34,6 +37,9 @@ export async function GET({ url, cookies }) {
 
 	// Only admin can query non-approved statuses
 	const admin = isAdmin(cookies);
+	if (statusParam && admin && !VALID_STATUSES.has(statusParam)) {
+		return json({ error: 'Invalid status' }, { status: 400 });
+	}
 	const statusFilter = statusParam && admin ? statusParam : 'approved';
 	const includeDupJoin = admin && statusFilter === 'pending';
 
@@ -89,8 +95,15 @@ export async function GET({ url, cookies }) {
 }
 
 export async function POST({ request, getClientAddress }) {
+	let body;
 	try {
-		const { id } = await request.json();
+		body = await request.json();
+	} catch {
+		return json({ error: 'Invalid JSON payload' }, { status: 400 });
+	}
+
+	try {
+		const { id } = body;
 
 		if (!isValidId(id)) {
 			return json({ error: 'Valid mural id required' }, { status: 400 });

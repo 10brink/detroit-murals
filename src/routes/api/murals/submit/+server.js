@@ -21,7 +21,7 @@ export async function POST({ request }) {
 		}
 
 		if (!isValidCoordinates(lat, lng)) {
-			return json({ error: 'Valid Detroit-area coordinates required' }, { status: 400 });
+			return json({ error: 'Valid coordinates required' }, { status: 400 });
 		}
 
 		const address = sanitizeString(body.address, 200);

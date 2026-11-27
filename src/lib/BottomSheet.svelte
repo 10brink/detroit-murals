@@ -1,7 +1,5 @@
 <!-- Reusable touch-driven bottom sheet with configurable snap points for mobile UI -->
 <script>
-	import { onMount } from 'svelte';
-
 	let {
 		open = false,
 		snapPoints = [40, 60, 95],
@@ -10,7 +8,6 @@
 		children
 	} = $props();
 
-	let sheetEl;
 	let currentHeight = $state(0);
 	let dragging = $state(false);
 	let startY = 0;
@@ -91,16 +88,17 @@
 
 {#if open}
 	<!-- Backdrop -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div
-		class="fixed inset-0 z-40 bg-black/40 transition-opacity duration-250"
+	<button
+		type="button"
+		aria-label="Close panel"
+		tabindex="-1"
+		class="fixed inset-0 z-40 w-full h-full border-0 bg-black/40 transition-opacity duration-250 cursor-default"
 		style="opacity: {Math.min(currentHeight / (snapPoints[1] ?? snapPoints[0]), 1)}"
 		onclick={onBackdropClick}
-	></div>
+	></button>
 
 	<!-- Sheet -->
 	<div
-		bind:this={sheetEl}
 		class="fixed bottom-0 left-0 right-0 z-50 bg-white rounded-t-2xl shadow-2xl safe-area-pb"
 		style="height: {currentHeight}vh; transition: {dragging ? 'none' : 'height 0.25s ease-out'}; will-change: height;"
 	>

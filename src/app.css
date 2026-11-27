@@ -1,4 +1,11 @@
-/* Global styles — imports Tailwind CSS v4, plus mobile safe-area utilities */
+/* Global styles — imports Tailwind CSS v4, plus mobile safe-area and Mapbox control offsets */
 @import 'tailwindcss';
 
 .safe-area-pb { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+/* Keep Mapbox zoom and geolocation controls clear of the mobile search + tag bar */
+@media (max-width: 767px) {
+	.mapboxgl-ctrl-top-right {
+		top: 6.25rem;
+	}
+}
