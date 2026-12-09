@@ -2,7 +2,7 @@
 
 ## What This Is
 
-An interactive map of Detroit's street murals. Open the webpage and 550+ murals appear as circular photo thumbnails across the city. You can tap **"Near me"** to locate yourself while walking around, search visually by style or subject (like `"floral portrait"` or `"neon bird"`), filter by auto-generated style pills, click any mural to open its full-size lightbox and browse **Visually Similar** murals across Detroit, share a direct link with a rich image preview, flag removed murals, or submit new murals you discover — drop a pin (or upload a phone photo with GPS), let the app auto-fill the street address and neighborhood, and submit it to the admin moderation queue.
+An interactive map of Detroit's street murals. Open the webpage and 550+ murals appear as circular photo thumbnails across the city — if you're near Detroit (within 40 km of approved murals) and allow location access, the map automatically flies to your location and zooms so nearby murals fit in view; otherwise it stays centered on Detroit. You can also tap the Mapbox locate control to track yourself while walking around, search visually by style or subject (like `"floral portrait"` or `"neon bird"`), filter by auto-generated style pills, click any mural to open its full-size lightbox and browse **Visually Similar** murals across Detroit, share a direct link with a rich image preview, flag removed murals, or submit new murals you discover — drop a pin (or upload a phone photo with GPS), let the app auto-fill the street address and neighborhood, and submit it to the admin moderation queue.
 
 ## The Big Picture (Architecture)
 
@@ -31,6 +31,7 @@ murals/
 │   │       ├── neighborhoods/+server.js ← GET GeoJSON boundary polygons (PostGIS convex hulls)
 │   │       └── murals/
 │   │           ├── +server.js           ← GET (bbox/neighborhood/tag/status) + POST (flag as removed)
+│   │           ├── nearby/+server.js    ← GET nearest approved mural check within radius of user coords
 │   │           ├── [id]/+server.js      ← GET single mural by ID for deep-linking
 │   │           ├── [id]/similar/+server.js ← GET visually similar murals via SigLIP + pgvector
 │   │           ├── search/+server.js    ← GET multimodal text-to-image visual search
@@ -49,6 +50,7 @@ murals/
 │   │   ├── vision-config.js             ← Tag taxonomy, baselines, prompts, thresholds & pgvector helpers
 │   │   ├── vision-cache.js              ← 15-min cache avoiding double inference between /screen & /submit
 │   │   ├── geocoding.js                 ← Mapbox Geocoding v6 reverse geocode helper (address & neighborhood)
+│   │   ├── user-location.js             ← Auto-orient on load: nearby query parsing, zoom sizing & fallback
 │   │   ├── url-state.js                 ← ?mural=, ?tag=, ?q= URL sync & Open Graph metadata builder
 │   │   ├── rate-limit.js                ← Bounded per-IP rate limiter, TTL set, and async concurrency queue
 │   │   ├── auth.js / session.js         ← Stateless HMAC-SHA256 admin cookie auth & password verification
@@ -99,6 +101,11 @@ Behind Nginx, Node only sees `127.0.0.1` unless SvelteKit's `adapter-node` is to
 
 ## How Key Flows Work
 
+### Auto-orient to user location on load
+- On a normal page load (no `?mural=`, `?neighborhood=`, or `?q=` deep link), the page asks the browser for a fast geolocation fix (`enableHighAccuracy: false`) and queries `GET /api/murals/nearby?lat=...&lng=...` (using PostGIS `ST_DWithin` over a 40 km radius).
+- If approved murals with photos exist nearby and the user hasn't already started panning, searching, or dropping a pin, the map places a pulsing blue location dot and flies to the user's position at a zoom level sized to keep the nearest mural in view (and removes that dot if the user later taps Mapbox's live locate button).
+- If location is denied/unavailable or the user is more than 40 km from any mural, it quietly stays centered on Detroit.
+
 ### Shareable deep links (`?mural=`, `?tag=`, `?q=`)
 - Clicking a mural, toggling a style tag, or running a visual search updates the browser URL via SvelteKit `replaceState` (without polluting browser history).
 - When someone opens `/?mural=42` directly — or pastes it into Slack, iMessage, or X — `src/routes/+page.server.js` loads that mural server-side and renders `<title>` + Open Graph (`og:title`, `og:description`, `og:image`) tags. On mount, the map opens already centered on that mural at zoom 15 with its lightbox open, and `updateMapData()` preserves the active mural index across viewport refreshes.
@@ -142,6 +149,7 @@ Think of the map as having two pairs of eyes running directly inside Node.js (vi
 |--------|------|-------------|
 | GET | `/api/health` | Liveness + Postgres connectivity check (`200` / `503`) |
 | GET | `/api/murals` | Approved murals by `bbox`, `neighborhood`, `tag`, `missingOnly` (admin: `?status=pending\|rejected`) |
+| GET | `/api/murals/nearby` | Check whether approved murals with photos exist within radius of `lat`/`lng` |
 | POST | `/api/murals` | Flag a mural as removed (body: `{ id }`, rate-limited) |
 | GET | `/api/murals/[id]` | Single approved mural by ID (admin: any status) |
 | GET | `/api/murals/[id]/similar` | 8 visually similar murals via SigLIP + pgvector |

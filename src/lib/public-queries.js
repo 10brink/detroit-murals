@@ -33,3 +33,35 @@ export function buildNeighborhoodsQuery() {
 		ORDER BY neighborhood
 	`;
 }
+
+export function buildNearbyMuralsQuery({ hasTag = false } = {}) {
+	const tagClause = hasTag ? '\n\t\t\tAND $4 = ANY(tags)' : '';
+	return `
+		SELECT
+			id,
+			ST_X(geom) AS lng,
+			ST_Y(geom) AS lat,
+			ROUND(
+				ST_Distance(
+					geom::geography,
+					ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography
+				)::numeric,
+				0
+			)::float AS distance_m
+		FROM murals
+		WHERE status = '${PUBLIC_MURAL_STATUS}'
+			AND geom IS NOT NULL
+			AND image_url IS NOT NULL
+			AND image_url != ''
+			AND ST_DWithin(
+				geom::geography,
+				ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography,
+				$3
+			)${tagClause}
+		ORDER BY ST_Distance(
+			geom::geography,
+			ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography
+		) ASC
+		LIMIT 1
+	`;
+}

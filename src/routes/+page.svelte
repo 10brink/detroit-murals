@@ -9,6 +9,7 @@
 	import { reverseGeocode } from '$lib/geocoding.js';
 	import { createMuralMarkerManager } from '$lib/map-markers.js';
 	import { buildMapUrl, buildShareMetadata } from '$lib/url-state.js';
+	import { resolveUserOrientation, shouldAutoLocateOnLoad } from '$lib/user-location.js';
 	import AdminLoginModal from '$lib/AdminLoginModal.svelte';
 	import MapControls from '$lib/MapControls.svelte';
 	import MuralLightbox from '$lib/MuralLightbox.svelte';
@@ -22,6 +23,9 @@
 	let markerManager;
 	let missingOnly = $state(false);
 	let urlSyncReady = $state(false);
+	let userInteractedWithMap = false;
+	let autoLocateAbortController = null;
+	let userLocationMarker = null;
 
 	// Visual search, style tag, and neighborhood filter state (hydrated from URL query params in onMount)
 	let availableTags = $state([]);
@@ -135,14 +139,13 @@
 		});
 
 		map.addControl(new mapboxgl.NavigationControl(), 'top-right');
-		map.addControl(
-			new mapboxgl.GeolocateControl({
-				positionOptions: { enableHighAccuracy: true },
-				trackUserLocation: true,
-				showUserHeading: true
-			}),
-			'top-right'
-		);
+		const geolocateControl = new mapboxgl.GeolocateControl({
+			positionOptions: { enableHighAccuracy: true },
+			trackUserLocation: true,
+			showUserHeading: true
+		});
+		geolocateControl.on('geolocate', removeUserLocationMarker);
+		map.addControl(geolocateControl, 'top-right');
 
 		markerManager = createMuralMarkerManager({
 			map,
@@ -175,6 +178,19 @@
 			fetchAreas();
 			fetchTags();
 			checkAuth();
+			if (
+				shouldAutoLocateOnLoad({
+					initialMural,
+					initialNeighborhood: data?.initialNeighborhood,
+					initialQuery: data?.initialQuery
+				})
+			) {
+				autoOrientToUser();
+			}
+		});
+
+		map.on('movestart', (e) => {
+			if (e?.originalEvent) userInteractedWithMap = true;
 		});
 
 		map.on(
@@ -220,12 +236,70 @@
 		return () => {
 			window.removeEventListener('keydown', onKeydown);
 			window.removeEventListener('resize', onResize);
+			autoLocateAbortController?.abort();
 			geocodeAbortController?.abort();
 			revokeUploadPreview();
+			removeUserLocationMarker();
 			markerManager.clearAll();
 			map.remove();
 		};
 	});
+
+	function removeUserLocationMarker() {
+		if (userLocationMarker) {
+			userLocationMarker.remove();
+			userLocationMarker = null;
+		}
+	}
+
+	function placeUserLocationMarker(lng, lat) {
+		if (!map) return;
+		removeUserLocationMarker();
+		const el = document.createElement('div');
+		el.className = 'user-location-dot';
+		el.setAttribute('aria-label', 'Your location');
+		const pulse = document.createElement('span');
+		pulse.className = 'user-location-pulse';
+		el.appendChild(pulse);
+		userLocationMarker = new mapboxgl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
+	}
+
+	async function autoOrientToUser() {
+		if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+
+		autoLocateAbortController?.abort();
+		const controller = new AbortController();
+		autoLocateAbortController = controller;
+
+		const result = await resolveUserOrientation({
+			geolocation: navigator.geolocation,
+			fetchImpl: fetch,
+			signal: controller.signal,
+			isMobile,
+			tag: selectedTag
+		});
+
+		if (
+			!result ||
+			controller.signal.aborted ||
+			!map ||
+			userInteractedWithMap ||
+			activeSearchQuery ||
+			selectedArea ||
+			lightboxIndex >= 0 ||
+			pinDropMode ||
+			viewingPending
+		) {
+			return;
+		}
+
+		placeUserLocationMarker(result.lng, result.lat);
+		map.flyTo({
+			center: result.camera.center,
+			zoom: result.camera.zoom,
+			duration: 900
+		});
+	}
 
 	function debounce(fn, ms) {
 		let timer;
