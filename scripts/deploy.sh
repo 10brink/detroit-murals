@@ -32,7 +32,11 @@ echo "→ Running migrations"
 node scripts/migrate.js
 
 echo "→ Building"
-npm run build
+if [[ "${NODE_OPTIONS:-}" == *"--max-old-space-size="* ]]; then
+	npm run build
+else
+	NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--max-old-space-size=768" npm run build
+fi
 
 echo "→ Pruning dev dependencies"
 npm prune --omit=dev

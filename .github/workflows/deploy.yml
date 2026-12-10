@@ -1,0 +1,91 @@
+# GitHub Actions CI & SSH auto-deploy workflow — runs unit tests and deploys main branch pushes to the droplet
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Validate deployment secrets
+        env:
+          DROPLET_HOST: ${{ secrets.DROPLET_HOST }}
+          DROPLET_USER: ${{ secrets.DROPLET_USER }}
+          DROPLET_SSH_KEY: ${{ secrets.DROPLET_SSH_KEY }}
+          DROPLET_APP_DIR: ${{ secrets.DROPLET_APP_DIR }}
+        run: |
+          missing=""
+          for name in DROPLET_HOST DROPLET_USER DROPLET_SSH_KEY DROPLET_APP_DIR; do
+            if [ -z "${!name}" ]; then
+              missing="${missing} ${name}"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "Error: missing required repository secret(s):${missing}" >&2
+            exit 1
+          fi
+
+      - name: Deploy to droplet via SSH
+        env:
+          DROPLET_HOST: ${{ secrets.DROPLET_HOST }}
+          DROPLET_USER: ${{ secrets.DROPLET_USER }}
+          DROPLET_SSH_KEY: ${{ secrets.DROPLET_SSH_KEY }}
+          DROPLET_APP_DIR: ${{ secrets.DROPLET_APP_DIR }}
+          DROPLET_PORT: ${{ secrets.DROPLET_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          cleanup() {
+            rm -f ~/.ssh/deploy_key
+          }
+          trap cleanup EXIT
+
+          printf '%s\n' "$DROPLET_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          ssh-keyscan -p "$DROPLET_PORT" -H "$DROPLET_HOST" >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/deploy_key -p "$DROPLET_PORT" -o BatchMode=yes \
+            "${DROPLET_USER}@${DROPLET_HOST}" bash -s -- "$DROPLET_APP_DIR" <<'EOF'
+          set -euo pipefail
+          APP_DIR="$1"
+          if [ -s "$HOME/.nvm/nvm.sh" ]; then
+            export NVM_DIR="$HOME/.nvm"
+            . "$NVM_DIR/nvm.sh"
+          fi
+          cd "$APP_DIR"
+          git fetch origin main
+          git reset --hard origin/main
+          bash scripts/deploy.sh
+          EOF
+
+      - name: Clean up SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

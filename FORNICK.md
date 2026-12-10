@@ -59,6 +59,7 @@ murals/
 │   │   ├── flagging.js / validate.js    ← Client flag state helper & server input validation
 │   ├── app.html                         ← HTML shell (viewport-fit=cover for iOS notch)
 │   └── app.css                          ← Tailwind v4 import + safe-area & mobile Mapbox control offsets
+├── .github/workflows/deploy.yml         ← GitHub Actions CI (`npm test`) & SSH auto-deploy on push to `main`
 ├── migrations/                          ← Numbered SQL migrations (001–004)
 ├── scripts/                             ← Migration runner, backfill-embeddings, deploy.sh, seeders
 ├── deploy/nginx.conf                    ← Production Nginx reverse proxy template (Certbot-ready)
@@ -180,3 +181,11 @@ npm run dev                   # → http://localhost:5173
 # 2. Configure .env (or .env.staging) on the droplet
 npm run deploy                # Installs deps, migrates, builds, reloads PM2, checks /api/health
 ```
+
+### Auto-Deploy via GitHub Actions (`.github/workflows/deploy.yml`)
+Every push to `main` (and manual **Run workflow** dispatch) runs `npm test` first and then SSHs into the droplet to `git reset --hard origin/main` and run `bash scripts/deploy.sh` (pull requests to `main` run `npm test` only). Configure these repository secrets under **Settings → Secrets and variables → Actions**:
+- `DROPLET_HOST` (required) — droplet IP or hostname
+- `DROPLET_USER` (required) — SSH login user (e.g., `root` or `ubuntu`)
+- `DROPLET_SSH_KEY` (required) — private deploy SSH key whose `.pub` is in `~/.ssh/authorized_keys` on the droplet
+- `DROPLET_APP_DIR` (required) — absolute path to the repo on the droplet (e.g., `/var/www/murals`)
+- `DROPLET_PORT` (optional) — SSH port if not `22`
